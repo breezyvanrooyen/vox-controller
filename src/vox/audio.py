@@ -619,7 +619,8 @@ def _vox_speaking() -> bool:
         return False
 
 
-def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, max_seconds=None):
+def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, max_seconds=None,
+                      end_phrase=False):
     """Wait for speech onset (keeping a short pre-roll), then record until trailing
     silence. Returns int16 audio, or None if no speech arrives within listen_timeout.
 
@@ -628,6 +629,9 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
     used to be more patient when Vox has just asked the user a question.
     `max_seconds` overrides the hard cap on one utterance (default: cfg.max_utterance_seconds) —
     idle wake-detection passes a shorter cap so it doesn't decode long ambient monologues.
+    `end_phrase=True` (the control/assistant/dictation turns) lets the user end the turn by saying
+    their end phrase ("over and out") when that setting is on — see vox/end_phrase.py. For noisy
+    rooms, where the mic never goes quiet enough for the silence check.
     """
     sr, fs = cfg.sample_rate, cfg.frame_samples
     sil = cfg.silence_seconds if silence_seconds is None else silence_seconds
@@ -683,6 +687,13 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
     silent = 0
     next_check = min_silent  # next trailing-silence frame-count at which to consult smart-turn
     runtime.last_capture_ptt = ptt
+    watcher = None
+    if end_phrase and not ptt:
+        try:
+            from vox import end_phrase as _ep
+            watcher = _ep.Watcher.start(cfg)
+        except Exception:
+            watcher = None
     while len(collected) < max_frames:
         frame = next(frames)
         collected.append(frame)
@@ -692,6 +703,8 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
             if not runtime.ptt_down():
                 break
             continue
+        if watcher is not None and watcher.poll(collected):
+            break  # "over and out": the user ended the turn out loud
         if rms(frame) < end_rms:
             silent += 1
             if smart_on:

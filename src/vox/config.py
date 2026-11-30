@@ -64,6 +64,10 @@ class Config:
     dictate_phrases: tuple[str, ...] = ("start typing", "start dictation", "begin typing", "dictate")
     # True: a long pause auto-exits dictation (can't get stuck). False: stay until "stop typing".
     dictation_exit_on_silence: bool = True
+    # Say a phrase to end your turn right away (vox/end_phrase.py): for noisy rooms where the mic
+    # never goes quiet enough for the silence check. The phrase is removed from what you said.
+    end_phrase_enabled: bool = False
+    end_phrase: str = "over and out"
     # How long dictation tolerates SILENCE before exiting, measured on the wall clock. A single
     # empty capture window used to end dictation, which is why it stopped mid-sentence: the window
     # is counted in frames, so a mic backlog from a slow Whisper pass could satisfy it instantly

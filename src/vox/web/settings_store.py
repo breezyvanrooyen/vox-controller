@@ -338,6 +338,22 @@ _SCHEMA_META: list[dict] = [
         "help": "How the end of your utterance is decided. smart_turn lazy-downloads an ~8MB model. May need a Vox restart to take effect.",
     },
     {
+        "key": "end_phrase_enabled",
+        "label": "Send when I say a phrase",
+        "group": "Voice",
+        "type": "toggle",
+        "help": "Say your end phrase (\"over and out\") to stop listening and send right away, even "
+                "in a noisy room. The phrase is removed from what you said. Applies live.",
+    },
+    {
+        "key": "end_phrase",
+        "label": "End phrase",
+        "group": "Voice",
+        "type": "text",
+        "default": "over and out",
+        "help": "Two or three words you wouldn't say by accident. Applies live.",
+    },
+    {
         "key": "audio_aec",
         "label": "Echo cancellation (AEC)",
         "group": "Voice",

@@ -51,6 +51,8 @@ TABS: list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]] = [
         ]),
         ("Knowing when you've finished", [
             ("turn_detection", "End of sentence"),
+            ("end_phrase_enabled", "Send when I say a phrase"),
+            ("end_phrase", "Phrase"),
             ("dictation_exit_on_silence", "Stop dictating after a long silence"),
             ("dictation_idle_exit_seconds", "Silence before dictation stops (seconds)"),
         ]),

@@ -362,6 +362,19 @@ def _wants_escalation(text: str, cfg) -> bool:
 _MISSED_GRAMMAR: list = []  # phrase set from the last Vosk miss, consumed by the drift hint
 
 
+def _strip_end_phrase(text: str, out) -> str:
+    """Drop the user's "over and out" (and anything after it) so it never reaches the brain, a
+    message or a document. A no-op when the end-phrase setting is off."""
+    try:
+        from vox import end_phrase
+        cut = end_phrase.strip(text)
+    except Exception:
+        return text
+    if cut != text:
+        out.emit(f"  📻 end phrase heard: sending {cut!r}")
+    return cut
+
+
 def _transcribe(transcriber, audio, cfg, out, hotwords: str = "") -> str:
     from vox import runtime
     if runtime.is_typed(audio):
@@ -371,6 +384,7 @@ def _transcribe(transcriber, audio, cfg, out, hotwords: str = "") -> str:
     if text and tts.is_echo(text):
         out.emit(f"  🔁 ignored {text!r}: that's my own voice coming back through the speakers")
         return ""
+    text = _strip_end_phrase(text, out)
     if text.strip():
         runtime.hud("heard", text=text.strip())
     return text
@@ -814,7 +828,7 @@ def _control_mode(frames, cfg, transcriber, out, mic) -> None:
         if redirect is not None:
             text, redirect = redirect, None  # said over the brain, or "that was a command" → a command
         else:
-            audio = capture_utterance(frames, cfg)
+            audio = capture_utterance(frames, cfg, end_phrase=True)
             if audio is None:
                 continue  # stay in control mode — only the sleep phrase (or Ctrl+C) exits
             from vox import runtime
@@ -976,7 +990,7 @@ def _assistant_mode(frames, cfg, transcriber, out, mic, return_to=None):
             timeout = cfg.assistant_open_timeout_seconds if expecting_answer else cfg.assistant_idle_timeout_seconds
             audio = capture_utterance(frames, cfg,
                                       silence_seconds=cfg.assistant_silence_seconds,
-                                      listen_timeout=timeout)
+                                      listen_timeout=timeout, end_phrase=True)
             if audio is None:
                 out.emit("  (no reply — back to idle)")
                 return return_to
@@ -1186,7 +1200,8 @@ def _dictation_mode(frames, cfg, transcriber, out, mic=None, return_to=None):
     idle_exit = _dictation_idle_exit_seconds(cfg)
     last_speech = time.monotonic()
     while True:
-        audio = capture_utterance(frames, cfg, silence_seconds=cfg.assistant_silence_seconds)
+        audio = capture_utterance(frames, cfg, silence_seconds=cfg.assistant_silence_seconds,
+                                  end_phrase=True)
         if audio is None:  # a quiet window — a pause, not necessarily the end
             if not _setting("dictation_exit_on_silence", cfg.dictation_exit_on_silence):
                 continue  # setting: stay in dictation until an explicit "stop typing"
@@ -1437,6 +1452,11 @@ def main() -> None:
     try:  # the Voice Lab transcribes recordings with this same model instead of loading a second copy
         from vox import voice_samples
         voice_samples.use_transcriber(transcriber)
+    except Exception:
+        pass
+    try:  # "over and out" checks run on this same model too
+        from vox import end_phrase
+        end_phrase.use_transcriber(transcriber)
     except Exception:
         pass
 

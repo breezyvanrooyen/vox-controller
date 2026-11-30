@@ -87,6 +87,8 @@ enum SettingsCatalog {
             ]),
             .init(title: "Knowing when you've finished", footer: nil, items: [
                 s("turn_detection", "End of sentence", "Smart waits through thinking pauses; Silence is faster and simpler."),
+                s("end_phrase_enabled", "Send when I say a phrase", "Say it to stop listening and send right away, even in a noisy room. It's left out of your message."),
+                s("end_phrase", "Phrase"),
                 s("dictation_exit_on_silence", "Stop dictating after a long silence"),
                 s("dictation_idle_exit_seconds", "Silence before dictation stops (seconds)"),
             ]),
