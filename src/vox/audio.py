@@ -611,6 +611,54 @@ def _smart_turn_complete(collected, cfg) -> bool | None:
         return None  # SmartTurnUnavailable or anything else → fall back to fixed silence
 
 
+class _VoiceTracker:
+    """Is anyone actually SPEAKING right now? Scores the last ~0.5 s with Silero (the voice detector
+    Whisper's vad_filter already uses) every couple of frames, ~1-2 ms each.
+
+    Volume alone can't end a turn in a noisy room: a fan, air-con or road noise sits above the
+    release threshold forever, so the turn ran to the 15 s cap with nothing said, and Vox's reply
+    waited behind that capture. With this, steady noise counts as silence.
+
+    ``start`` returns None when Silero can't load; the caller then uses volume only, as before."""
+
+    CHECK_EVERY = 2         # frames between checks (2 × 80 ms)
+    WINDOW = 7680           # samples scored per check: 0.48 s = 15 Silero windows of 512
+    THRESHOLD = 0.5
+
+    def __init__(self, model, frame_samples: int):
+        self._model = model
+        self._frames = max(1, -(-self.WINDOW // frame_samples))
+        self._n = 0
+        self.voice = True    # onset just happened: assume speech until the first check says otherwise
+        self.heard_voice = False
+
+    @classmethod
+    def start(cls, cfg) -> "_VoiceTracker | None":
+        if not _setting("voice_endpointing", getattr(cfg, "voice_endpointing", True)):
+            return None
+        try:
+            from faster_whisper.vad import get_vad_model
+            return cls(get_vad_model(), cfg.frame_samples)
+        except Exception:
+            return None
+
+    def is_voice(self, frames: list) -> bool:
+        """One-off check of recent audio (used at onset). True on any error."""
+        try:
+            a = np.concatenate(frames[-self._frames:])[-self.WINDOW:].astype(np.float32) / 32768.0
+            a = np.pad(a, (0, (-a.shape[0]) % 512))
+            return bool((self._model(a) >= self.THRESHOLD).any())
+        except Exception:
+            return True
+
+    def update(self, collected: list) -> bool:
+        self._n += 1
+        if self._n % self.CHECK_EVERY == 0:
+            self.voice = self.is_voice(collected)   # True on error: never end a turn because it broke
+            self.heard_voice = self.heard_voice or self.voice
+        return self.voice
+
+
 def _vox_speaking() -> bool:
     try:
         from vox import tts
@@ -657,6 +705,9 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
 
     pre_roll = deque(maxlen=cfg.preroll_frames)
     waited = 0
+    # Loud is not enough to START a turn either: steady noise above speech_rms would begin a new
+    # capture every moment, so Vox never stopped "listening" and never timed out back to idle.
+    tracker = _VoiceTracker.start(cfg)
     ptt = False  # hold-to-talk (ideas #69.1): the key, not the volume, decides start and end
     runtime.last_capture_ptt = False
     while True:
@@ -670,7 +721,8 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
             # sentences in two, with a click mid-way). runtime.PTT_MAX_HOLD is the only safety net.
             max_frames = int(runtime.PTT_MAX_HOLD * sr / fs)
             break
-        if not runtime.paused and rms(frame) >= cfg.speech_rms:
+        if (not runtime.paused and rms(frame) >= cfg.speech_rms
+                and (tracker is None or tracker.is_voice(list(pre_roll) + [frame]))):
             break
         pre_roll.append(frame)
         waited += 1
@@ -681,7 +733,12 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
     # speech while in a mode. Not at idle (every noise in the room starts a capture there), and not
     # while Vox itself is talking (these captures are then mostly its own voice).
     show = ptt or (runtime.mode()[0] != "idle" and not _vox_speaking())
-    if show:
+    if ptt:
+        tracker = None
+    # With the voice tracker, "Listening…" waits until there's real speech, so a noise burst that
+    # started the capture doesn't light it up.
+    shown = show and tracker is None
+    if shown:
         runtime.hud("listening", on=True)
     collected = list(pre_roll) + [frame]
     silent = 0
@@ -705,7 +762,11 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
             continue
         if watcher is not None and watcher.poll(collected):
             break  # "over and out": the user ended the turn out loud
-        if rms(frame) < end_rms:
+        voice = tracker.update(collected) if tracker is not None else True
+        if show and not shown and tracker is not None and tracker.heard_voice:
+            shown = True
+            runtime.hud("listening", on=True)
+        if rms(frame) < end_rms or not voice:
             silent += 1
             if smart_on:
                 if silent >= max_silent:
@@ -725,6 +786,6 @@ def capture_utterance(frames, cfg, silence_seconds=None, listen_timeout=None, ma
         else:
             silent = 0
             next_check = min_silent  # speech resumed → reset the smart-turn re-check cadence
-    if show:
+    if shown:
         runtime.hud("listening", on=False)
     return np.concatenate(collected)

@@ -123,6 +123,10 @@ class Config:
     # speech_rms so background never triggers. 1.0 = old single-threshold behaviour; lower = harder to
     # cut you off (but a noisy room can hold the turn open longer, up to max_utterance_seconds).
     end_rms_ratio: float = 0.5
+    # End a turn when no one is SPEAKING (Silero voice detector), not only when it's quiet: steady
+    # noise (fan, air-con, traffic) above the release threshold otherwise holds every turn open to
+    # max_utterance_seconds. Falls back to volume only if the detector can't load.
+    voice_endpointing: bool = True
     silence_seconds: float = 0.5         # trailing silence that ends a CONTROL command — short so commands fire fast (assistant/dictation use the longer assistant_silence_seconds below). Raise toward 0.8 if it ends mid-command.
     assistant_silence_seconds: float = 1.8  # pause allowed in ASSISTANT mode before it sends — long enough to think mid-sentence ("um…") without it cutting you off; lower (≈1.2) is snappier, higher (≈2.2) more patient. (Also used by dictation.)
     max_utterance_seconds: float = 15.0  # hard cap on one utterance — long enough not to cut off a full request/reminder

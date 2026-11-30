@@ -56,7 +56,8 @@ def _cfg():
     return SimpleNamespace(sample_rate=16000, frame_samples=512, silence_seconds=0.5,
                            listen_timeout_seconds=5, max_utterance_seconds=15.0, speech_rms=150.0,
                            end_rms_ratio=0.5, turn_detection="vad", min_endpointing_delay=0.6,
-                           max_endpointing_delay=3.0, preroll_frames=5)
+                           max_endpointing_delay=3.0, preroll_frames=5,
+                           voice_endpointing=False)  # these tests model loud SPEECH-like noise
 
 
 def test_noisy_room_ends_on_phrase(phrase_on, monkeypatch):
@@ -108,3 +109,37 @@ def test_watcher_survives_transcriber_error(phrase_on, monkeypatch):
     while w._busy and time.time() < deadline:
         time.sleep(0.01)
     assert w.poll(frames) is False
+
+
+def test_steady_noise_is_not_a_turn(monkeypatch):
+    """A fan above the volume threshold, with nobody talking, no longer starts a turn or holds one
+    open to the cap: the real Silero detector hears no voice, so it counts as silence and the wait
+    times out (back to idle) as it would in a quiet room."""
+    monkeypatch.setattr(audio, "_setting", lambda k, f: f)
+    cfg = _cfg()
+    cfg.voice_endpointing = True
+    cfg.frame_samples = 1280
+    rng = np.random.default_rng(0)
+
+    def frames():
+        while True:
+            yield rng.normal(0, 400, 1280).astype(np.int16)    # rms ~400, above speech_rms=150
+
+    assert audio.capture_utterance(frames(), cfg, silence_seconds=1.8, listen_timeout=2) is None
+
+
+def test_voice_keeps_turn_open(monkeypatch):
+    """While the detector hears voice, loud audio still holds the turn (up to the cap)."""
+    monkeypatch.setattr(audio, "_setting", lambda k, f: f)
+    monkeypatch.setattr(audio._VoiceTracker, "start",
+                        classmethod(lambda cls, cfg: cls(lambda a: np.ones(len(a) // 512), cfg.frame_samples)))
+    cfg = _cfg()
+    cfg.max_utterance_seconds = 3.0
+    cfg.frame_samples = 1280
+
+    def frames():
+        while True:
+            yield np.full(1280, 3000, dtype=np.int16)
+
+    out = audio.capture_utterance(frames(), cfg, silence_seconds=0.5)
+    assert len(out) / 16000 >= 2.9
